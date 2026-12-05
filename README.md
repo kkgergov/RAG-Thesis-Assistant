@@ -15,9 +15,9 @@ cd genai-rag-assistant
 pip install -r requirements.txt
 ```
 
-Place your target PDF in the root directory and create a `.env` file in the root directory and add your OpenAI API key:
+Place your target PDF in the root directory and create a `.env` file in the root directory and add your Google API key:
 ```env
-OPENAI_API_KEY=your_api_key_here
+GOOGLE_API_KEY=your_api_key_here
 ```
 
 Then run the Assistant:

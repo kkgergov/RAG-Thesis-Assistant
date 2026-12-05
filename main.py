@@ -2,7 +2,7 @@
 
 Setup:
 1. Install dependencies: ``pip install -r requirements.txt``
-2. Create a ``.env`` file containing ``OPENAI_API_KEY=your-api-key``.
+2. Create a ``.env`` file containing ``GOOGLE_API_KEY=your-api-key``.
 3. Place ``thesis.pdf`` next to this file and run: ``python main.py``
 """
 
@@ -14,9 +14,12 @@ from langchain.chains import create_retrieval_chain
 from langchain.chains.combine_documents import create_stuff_documents_chain
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_community.vectorstores import Chroma
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_google_genai import (
+    ChatGoogleGenerativeAI,
+    GoogleGenerativeAIEmbeddings,
+)
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
 PDF_PATH = Path("thesis.pdf")
@@ -28,14 +31,14 @@ def build_chain():
     if not PDF_PATH.is_file():
         raise FileNotFoundError(f"PDF not found: {PDF_PATH}")
 
-    if not os.getenv("OPENAI_API_KEY"):
-        raise ValueError("OPENAI_API_KEY is not set in the environment or .env file.")
+    if not os.getenv("GOOGLE_API_KEY"):
+        raise ValueError("GOOGLE_API_KEY is not set in the environment or .env file.")
 
     documents = PyPDFLoader(str(PDF_PATH)).load()
     splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     chunks = splitter.split_documents(documents)
 
-    embeddings = OpenAIEmbeddings()
+    embeddings = GoogleGenerativeAIEmbeddings(model="gemini-embedding-001")
     vector_store = Chroma.from_documents(
         documents=chunks,
         embedding=embeddings,
@@ -53,7 +56,8 @@ def build_chain():
             ("human", "{input}"),
         ]
     )
-    document_chain = create_stuff_documents_chain(ChatOpenAI(model="gpt-4o-mini"), prompt)
+    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)
+    document_chain = create_stuff_documents_chain(llm, prompt)
     return create_retrieval_chain(vector_store.as_retriever(), document_chain)
 
 
