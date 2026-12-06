@@ -7,13 +7,15 @@ Setup:
 """
 
 import os
+import time # to send timed requests
 from pathlib import Path
 
 from dotenv import load_dotenv
-from langchain.chains import create_retrieval_chain
-from langchain.chains.combine_documents import create_stuff_documents_chain
+
+from langchain_classic.chains import create_retrieval_chain
+from langchain_classic.chains.combine_documents import create_stuff_documents_chain
 from langchain_community.document_loaders import PyPDFLoader
-from langchain_community.vectorstores import Chroma
+from langchain_chroma import Chroma
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import (
     ChatGoogleGenerativeAI,
@@ -25,6 +27,45 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 PDF_PATH = Path("thesis.pdf")
 CHROMA_PATH = "./chroma_db"
 
+
+def build_vector_store_paced(
+    chunks,
+    embeddings,
+    persist_directory,
+    batch_size=20,
+    pause_seconds=20,
+):
+    vector_store = None
+    persist_dir_str = str(persist_directory)
+
+    for start in range(0, len(chunks), batch_size):
+        batch = chunks[start : start + batch_size]
+        delay = pause_seconds
+
+        while True:
+            try:
+                if vector_store is None:
+                    vector_store = Chroma.from_documents(
+                        documents=batch,
+                        embedding=embeddings,
+                        persist_directory=persist_dir_str,
+                    )
+                else:
+                    vector_store.add_documents(batch)
+                break
+            except Exception as exc:
+                msg = str(exc).lower()
+                if "429" in msg or "quota" in msg or "rate" in msg or "resource_exhausted" in msg:
+                    print(f"Rate limit hit during indexing; sleeping {delay}s before retry...")
+                    time.sleep(delay)
+                    delay = min(delay * 2, 120)
+                else:
+                    raise
+
+        if start + batch_size < len(chunks):
+            time.sleep(pause_seconds)
+
+    return vector_store
 
 def build_chain():
     """Load the thesis, index its chunks, and return a retrieval chain."""
@@ -39,11 +80,27 @@ def build_chain():
     chunks = splitter.split_documents(documents)
 
     embeddings = GoogleGenerativeAIEmbeddings(model="gemini-embedding-001")
-    vector_store = Chroma.from_documents(
-        documents=chunks,
-        embedding=embeddings,
-        persist_directory=CHROMA_PATH,
-    )
+
+    chroma_dir = Path(CHROMA_PATH)
+
+    if chroma_dir.exists() and any(chroma_dir.iterdir()):
+        vector_store = Chroma(
+            persist_directory=str(chroma_dir),
+            embedding_function=embeddings,
+        )
+    else:
+        if not PDF_PATH.is_file():
+            raise FileNotFoundError(f"PDF not found: {PDF_PATH}")
+
+        documents = PyPDFLoader(str(PDF_PATH)).load()
+        splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
+        chunks = splitter.split_documents(documents)
+
+        vector_store = build_vector_store_paced(
+            chunks=chunks,
+            embeddings=embeddings,
+            persist_directory=chroma_dir,
+        )
 
     prompt = ChatPromptTemplate.from_messages(
         [
@@ -56,7 +113,7 @@ def build_chain():
             ("human", "{input}"),
         ]
     )
-    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)
+    llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash", temperature=0)
     document_chain = create_stuff_documents_chain(llm, prompt)
     return create_retrieval_chain(vector_store.as_retriever(), document_chain)
 
